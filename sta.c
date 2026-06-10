@@ -19729,7 +19729,12 @@ wcn_sta_set_rfeature_he(const char *intf, struct sigma_dut *dut,
 	if (val) {
 		int ldpc;
 
-		ldpc = strcasecmp(val, "BCCCoding") != 0;
+		if (strcasecmp(val, "BCCCoding") == 0)
+			ldpc = 0;
+		else if (strcasecmp(val, "2xLDPCCoding") == 0)
+			ldpc = 2;
+		else
+			ldpc = 1;
 		wcn_sta_set_ldpc(dut, intf, ldpc);
 	}
 
