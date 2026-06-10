@@ -136,6 +136,8 @@ enum dev_mode dev_mode_to_enum(const char *mode)
 
 	if (strcasecmp(mode, "11be") == 0)
 		return MODE_11BE;
+	if (strcasecmp(mode, "11bn") == 0)
+		return MODE_11BN;
 	if (strcasecmp(mode, "11ax") == 0)
 		return MODE_11AX;
 	if (strcasecmp(mode, "11ac") == 0 || strcasecmp(mode, "ac") == 0)
@@ -203,6 +205,8 @@ enum sigma_program sigma_program_to_enum(const char *prog)
 		return PROGRAM_EHT;
 	if (strcasecmp(prog, "P2P") == 0)
 		return PROGRAM_P2P;
+	if (strcasecmp(prog, "UHR") == 0)
+		return PROGRAM_UHR;
 
 	return PROGRAM_UNKNOWN;
 }

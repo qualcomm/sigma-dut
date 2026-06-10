@@ -2221,7 +2221,8 @@ static int set_wpa_common(struct sigma_dut *dut, struct sigma_conn *conn,
 				  "errorCode,Unrecognized PairwiseCipher value");
 			return 0;
 		}
-	} else if (dut->device_mode == MODE_11BE) {
+	} else if (dut->device_mode == MODE_11BE ||
+		   dut->device_mode == MODE_11BN) {
 		cipher_set = 1;
 		if (set_network(ifname, id, "pairwise", "GCMP-256") < 0)
 			return -2;
@@ -2273,7 +2274,8 @@ static int set_wpa_common(struct sigma_dut *dut, struct sigma_conn *conn,
 		return 0;
 	}
 
-	if (dut->device_mode == MODE_11BE &&
+	if ((dut->device_mode == MODE_11BE ||
+	     dut->device_mode == MODE_11BN) &&
 	    set_network(ifname, id, "beacon_prot", "1") < 0)
 		sigma_dut_print(dut, DUT_MSG_ERROR,
 				"Failed to enable beacon protection");
@@ -2302,7 +2304,8 @@ static int set_wpa_common(struct sigma_dut *dut, struct sigma_conn *conn,
 				  "errorCode,Unrecognized GroupCipher value");
 			return 0;
 		}
-	} else if (dut->device_mode == MODE_11BE || sae) {
+	} else if (dut->device_mode == MODE_11BE ||
+		   dut->device_mode == MODE_11BN || sae) {
 		if (set_network(ifname, id, "group", "GCMP-256 CCMP") < 0)
 			return -2;
 	} else if (dut->program == PROGRAM_WPA3) {
@@ -2366,8 +2369,9 @@ static int set_wpa_common(struct sigma_dut *dut, struct sigma_conn *conn,
 				  "errorCode,Failed to set GroupMgntCipher");
 			return 0;
 		}
-	} else if (sae && set_network(ifname, id, "group_mgmt",
-				      "BIP-GMAC-256 AES-128-CMAC") < 0) {
+	} else if ((sae || dut->device_mode == MODE_11BN) &&
+		   set_network(ifname, id, "group_mgmt",
+			       "BIP-GMAC-256 AES-128-CMAC") < 0) {
 		send_resp(dut, conn, SIGMA_ERROR,
 			  "errorCode,Failed to set GroupMgntCipher");
 		return 0;
@@ -2467,6 +2471,7 @@ static int set_wpa_common(struct sigma_dut *dut, struct sigma_conn *conn,
 		return ERROR_SEND_STATUS;
 
 	if (dut->ocvc && dut->device_mode != MODE_11BE &&
+	    dut->device_mode != MODE_11BN &&
 	    set_network(ifname, id, "ocv", "1") < 0)
 		return ERROR_SEND_STATUS;
 
@@ -2717,7 +2722,8 @@ static enum sigma_cmd_result cmd_sta_set_psk(struct sigma_dut *dut,
 		} else if (!akm) {
 			const char *key_mgmt = "SAE";
 
-			if (dut->device_mode == MODE_11BE)
+			if (dut->device_mode == MODE_11BE ||
+			    dut->device_mode == MODE_11BN)
 				key_mgmt = "SAE-EXT-KEY SAE";
 			if (set_network(ifname, id, "key_mgmt", key_mgmt) < 0)
 				return -2;
@@ -3986,7 +3992,8 @@ static enum sigma_cmd_result sta_set_wpa3_transition(struct sigma_dut *dut,
 		return ERROR_SEND_STATUS;
 	}
 
-	if (dut->device_mode == MODE_11BE &&
+	if ((dut->device_mode == MODE_11BE ||
+	     dut->device_mode == MODE_11BN) &&
 	    (!(dut->key_mgmt_capa & BIT(SIGMA_AKM_SAE_EXT_KEY)) ||
 	     !(dut->pairwise_ciphers_capa & BIT(SIGMA_CIPHER_GCMP_256)) ||
 	     !(dut->group_ciphers_capa & BIT(SIGMA_CIPHER_GCMP_256)) ||
@@ -4150,6 +4157,7 @@ static enum sigma_cmd_result sta_set_wpa3_transition(struct sigma_dut *dut,
 		return ERROR_SEND_STATUS;
 
 	if (dut->ocvc && dut->device_mode != MODE_11BE &&
+	    dut->device_mode != MODE_11BN &&
 	    set_network(ifname, id, "ocv", "1") < 0)
 		return ERROR_SEND_STATUS;
 
@@ -6072,7 +6080,8 @@ static enum sigma_cmd_result cmd_sta_associate(struct sigma_dut *dut,
 
 	dut->server_cert_tod = 0;
 
-	if ((dut->program == PROGRAM_EHT || dut->device_mode == MODE_11BE) &&
+	if ((dut->program == PROGRAM_EHT || dut->program == PROGRAM_UHR ||
+	     dut->device_mode == MODE_11BE || dut->device_mode == MODE_11BN) &&
 	    get_driver_type(dut) == DRIVER_WCN) {
 		if (multi_link) {
 			sigma_dut_print(dut, DUT_MSG_DEBUG,
@@ -6393,7 +6402,9 @@ static enum sigma_cmd_result cmd_sta_associate(struct sigma_dut *dut,
 				}
 			}
 			if (((dut->program == PROGRAM_EHT ||
-			      dut->device_mode == MODE_11BE) &&
+			      dut->program == PROGRAM_UHR ||
+			      dut->device_mode == MODE_11BE ||
+			      dut->device_mode == MODE_11BN) &&
 			     get_driver_type(dut) == DRIVER_WCN) &&
 			    (!multi_link ||
 			     strcasecmp(multi_link, "Disable") == 0))
@@ -7747,8 +7758,9 @@ cmd_sta_preset_testparameters(struct sigma_dut *dut, struct sigma_conn *conn,
 
 	if (val &&
 	    (strcasecmp(val, "MBO") == 0 || strcasecmp(val, "HE") == 0 ||
-	     strcasecmp(val, "EHT") == 0)) {
-		bool eht = strcasecmp(val, "EHT") == 0;
+	     strcasecmp(val, "EHT") == 0 || strcasecmp(val, "UHR") == 0)) {
+		bool eht = strcasecmp(val, "EHT") == 0 ||
+			strcasecmp(val, "UHR") == 0;
 
 		val = get_param(cmd, "Cellular_Data_Cap");
 		if (val &&
@@ -7843,7 +7855,8 @@ cmd_sta_preset_testparameters(struct sigma_dut *dut, struct sigma_conn *conn,
 		    strcmp(val, "11na") == 0 ||
 		    strcmp(val, "11an") == 0 ||
 		    strcmp(val, "11ax") == 0 ||
-		    strcmp(val, "11be") == 0) {
+		    strcmp(val, "11be") == 0 ||
+		    strcmp(val, "11bn") == 0) {
 			/* STA supports all modes by default */
 			dut->device_mode = dev_mode_to_enum(val);
 		} else {
@@ -9580,6 +9593,7 @@ static enum sigma_cmd_result cmd_sta_disconnect(struct sigma_dut *dut,
 	if (dut->program == PROGRAM_OCE ||
 	    dut->program == PROGRAM_HE ||
 	    dut->program == PROGRAM_EHT ||
+	    dut->program == PROGRAM_UHR ||
 	    dut->program == PROGRAM_LOCR2 ||
 	    dut->program == PROGRAM_PR ||
 	    (val && atoi(val) == 1)) {
@@ -9647,7 +9661,8 @@ static enum sigma_cmd_result cmd_sta_reassoc(struct sigma_dut *dut,
 
 	/* The current network may be from sta_associate or sta_hs2_associate */
 	if ((wifi_chip_type != DRIVER_WCN ||
-	     (dut->device_mode == MODE_11BE && !fastreassoc)) &&
+	     ((dut->device_mode == MODE_11BE ||
+	       dut->device_mode == MODE_11BN) && !fastreassoc)) &&
 	    wifi_chip_type != DRIVER_AR6003 &&
 	    (set_network(intf, dut->infra_network_id, "bssid", bssid) < 0 ||
 	     set_network(intf, 0, "bssid", bssid) < 0)) {
@@ -10327,7 +10342,8 @@ static enum sigma_cmd_result cmd_sta_get_parameter(struct sigma_dut *dut,
 		return sta_get_parameter_60g(dut, conn, cmd);
 
 	if (strcasecmp(program, "he") == 0 ||
-	    strcasecmp(program, "eht") == 0)
+	    strcasecmp(program, "eht") == 0 ||
+	    strcasecmp(program, "uhr") == 0)
 		return sta_get_parameter_he(dut, conn, cmd);
 
 #ifdef ANDROID_NAN
@@ -11437,11 +11453,13 @@ static void sta_reset_default_wcn(struct sigma_dut *dut, const char *intf,
 	/* reset phymode to auto */
 	if (dut->program == PROGRAM_HE || dut->program == PROGRAM_EHT ||
 	    dut->device_mode == MODE_11BE || dut->program == PROGRAM_QM ||
-	    dut->program == PROGRAM_WPA3)
+	    dut->program == PROGRAM_WPA3 || dut->program == PROGRAM_UHR ||
+	    dut->device_mode == MODE_11BN)
 		sta_set_phymode(dut, intf, "auto");
 
 	if (dut->program == PROGRAM_HE || dut->program == PROGRAM_EHT ||
-	    dut->device_mode == MODE_11BE || dut->program == PROGRAM_QM) {
+	    dut->device_mode == MODE_11BE || dut->program == PROGRAM_QM ||
+	    dut->program == PROGRAM_UHR || dut->device_mode == MODE_11BN) {
 		/* reset the rate to Auto rate */
 		if (wcn_set_he_tx_rate(dut, intf, 0x0FFF, 2)) {
 			/* 0xFFF value for setting MCS 0-12 */
@@ -11693,7 +11711,8 @@ static void sta_reset_default_wcn(struct sigma_dut *dut, const char *intf,
 	}
 
 	if (dut->program == PROGRAM_EHT || dut->device_mode == MODE_11BE ||
-	    dut->program == PROGRAM_QM) {
+	    dut->program == PROGRAM_QM || dut->program == PROGRAM_UHR ||
+	    dut->device_mode == MODE_11BN) {
 		/* Reset the device EHT capabilities to its default supported
 		 * configuration. */
 		sta_set_eht_testbed_def(dut, intf, 0);
@@ -12089,7 +12108,7 @@ static enum sigma_cmd_result cmd_sta_reset_default(struct sigma_dut *dut,
 
 	dut->sta_roaming_disabled = 0;
 	if (dut->program == PROGRAM_MBO || dut->program == PROGRAM_HE ||
-	    dut->program == PROGRAM_EHT) {
+	    dut->program == PROGRAM_EHT || dut->program == PROGRAM_UHR) {
 		free(dut->non_pref_ch_list);
 		dut->non_pref_ch_list = NULL;
 		free(dut->btm_query_cand_list);
@@ -13638,7 +13657,8 @@ cmd_sta_set_wireless_vht(struct sigma_dut *dut, struct sigma_conn *conn,
 		}
 		mcs = atoi(result);
 
-		if (program && strcasecmp(program, "EHT") == 0) {
+		if (program && (strcasecmp(program, "EHT") == 0 ||
+				strcasecmp(program, "UHR") == 0)) {
 #ifdef NL80211_SUPPORT
 			uint8_t mcs_config;
 			int ret;
@@ -13675,7 +13695,8 @@ cmd_sta_set_wireless_vht(struct sigma_dut *dut, struct sigma_conn *conn,
 		}
 
 		if (program && (strcasecmp(program, "HE") == 0 ||
-				strcasecmp(program, "EHT") == 0)) {
+				strcasecmp(program, "EHT") == 0 ||
+				strcasecmp(program, "UHR") == 0)) {
 #ifdef NL80211_SUPPORT
 			enum he_mcs_config mcs_config;
 			int ret;
@@ -13686,7 +13707,8 @@ cmd_sta_set_wireless_vht(struct sigma_dut *dut, struct sigma_conn *conn,
 				mcs_config = HE_80_MCS0_9;
 			} else if (mcs > 9 && mcs <= 11) {
 				mcs_config = HE_80_MCS0_11;
-			} else if (strcasecmp(program, "EHT") == 0 &&
+			} else if ((strcasecmp(program, "EHT") == 0 ||
+				    strcasecmp(program, "UHR") == 0) &&
 				   mcs == 13) {
 				mcs_config = HE_80_MCS0_11;
 			} else {
@@ -14423,7 +14445,7 @@ sta_set_wireless_wpa3(struct sigma_dut *dut, struct sigma_conn *conn,
 		return STATUS_SENT_ERROR;
 	}
 
-	if (dut->device_mode == MODE_11BE)
+	if (dut->device_mode == MODE_11BE || dut->device_mode == MODE_11BN)
 		return cmd_sta_set_wireless_eht(dut, conn, cmd);
 
 	return cmd_sta_set_wireless_common(intf, dut, conn, cmd);
@@ -14473,11 +14495,11 @@ sta_set_wireless_loc_r2(struct sigma_dut *dut, struct sigma_conn *conn,
 
 
 static int sta_set_wireless_qm(struct sigma_dut *dut, struct sigma_conn *conn,
-				struct sigma_cmd *cmd)
+			       struct sigma_cmd *cmd)
 {
 	const char *intf = get_param(cmd, "Interface");
 
-	if (dut->device_mode == MODE_11BE)
+	if (dut->device_mode == MODE_11BE || dut->device_mode == MODE_11BN)
 		return cmd_sta_set_wireless_eht(dut, conn, cmd);
 
 	return cmd_sta_set_wireless_common(intf, dut, conn, cmd);
@@ -14509,7 +14531,7 @@ static enum sigma_cmd_result cmd_sta_set_wireless(struct sigma_dut *dut,
 			return sta_set_wireless_wpa3(dut, conn, cmd);
 		if (strcasecmp(val, "LOCR2") == 0 || strcasecmp(val, "PR") == 0)
 			return sta_set_wireless_loc_r2(dut, conn, cmd);
-		if (strcasecmp(val, "EHT") == 0)
+		if (strcasecmp(val, "EHT") == 0 || strcasecmp(val, "UHR") == 0)
 			return cmd_sta_set_wireless_eht(dut, conn, cmd);
 		if (strcasecmp(val, "QM") == 0)
 			return sta_set_wireless_qm(dut, conn, cmd);
@@ -18464,7 +18486,8 @@ enum sigma_cmd_result cmd_sta_send_frame(struct sigma_dut *dut,
 	val = get_param(cmd, "program");
 	if (val == NULL)
 		val = get_param(cmd, "frame");
-	if (val && strcasecmp(val, "EHT") == 0)
+	if (val && (strcasecmp(val, "EHT") == 0 ||
+		    strcasecmp(val, "UHR") == 0))
 		return cmd_sta_send_frame_eht(dut, conn, intf, cmd);
 	if (val && strcasecmp(val, "TDLS") == 0)
 		return cmd_sta_send_frame_tdls(dut, conn, cmd);
@@ -20940,7 +20963,8 @@ static enum sigma_cmd_result cmd_sta_set_rfeature(struct sigma_dut *dut,
 		return cmd_sta_set_rfeature_vht(intf, dut, conn, cmd);
 
 	if (strcasecmp(prog, "HE") == 0 || strcasecmp(prog, "EHT") == 0 ||
-	    dut->device_mode == MODE_11BE || strcasecmp(prog, "P2P") == 0)
+	    dut->device_mode == MODE_11BE || strcasecmp(prog, "P2P") == 0 ||
+	    strcasecmp(prog, "UHR") == 0 || dut->device_mode == MODE_11BN)
 		return cmd_sta_set_rfeature_he(intf, dut, conn, cmd);
 
 	if (strcasecmp(prog, "MBO") == 0) {
@@ -21023,7 +21047,8 @@ static enum sigma_cmd_result cmd_sta_set_pwrsave(struct sigma_dut *dut,
 	} else if (get_driver_type(dut) == DRIVER_WCN) {
 		return cmd_sta_set_power_save_wcn(intf, dut, conn, cmd);
 	} else if (prog && get_driver_type(dut) == DRIVER_MAC80211 &&
-		   strcasecmp(prog, "HE") == 0) {
+		   (strcasecmp(prog, "HE") == 0 ||
+		    strcasecmp(prog, "UHR") == 0)) {
 		if (!powersave)
 			return INVALID_SEND_STATUS;
 		if (strcasecmp(powersave, "On") == 0)
