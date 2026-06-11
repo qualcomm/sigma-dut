@@ -10860,6 +10860,21 @@ static int sta_set_tx_su_ppdu_cfg(struct sigma_dut *dut, const char *intf,
 }
 
 
+static int sta_set_uhr_testbed_def(struct sigma_dut *dut, const char *intf,
+				   int cfg)
+{
+#ifdef NL80211_SUPPORT
+	return wcn_wifi_test_config_set_u8(
+		dut, intf,
+		QCA_WLAN_VENDOR_ATTR_WIFI_TEST_CONFIG_SET_UHR_TESTBED_DEFAULTS,
+		cfg);
+#else /* NL80211_SUPPORT */
+	sigma_dut_print(dut, DUT_MSG_ERROR, "NL80211_SUPPORT is not defined");
+	return -1;
+#endif /* NL80211_SUPPORT */
+}
+
+
 static int sta_set_mgmt_data_tx_disable_cfg(struct sigma_dut *dut,
 					    const char *intf, int val)
 {
@@ -11751,6 +11766,31 @@ static void sta_reset_default_wcn(struct sigma_dut *dut, const char *intf,
 			}
 #endif /* NL80211_SUPPORT */
 		}
+	}
+
+	if (dut->program == PROGRAM_UHR || dut->device_mode == MODE_11BN) {
+		sta_set_uhr_testbed_def(dut, intf, 0);
+
+		if (type && strcasecmp(type, "Testbed") == 0)
+			sta_set_uhr_testbed_def(dut, intf, 1);
+
+#ifdef NL80211_SUPPORT
+		if (type && strcasecmp(type, "Testbed") == 0) {
+			ret = sta_set_uhr_mcs(dut, intf, EHT_MCS0_9);
+			if (ret) {
+				sigma_dut_print(dut, DUT_MSG_ERROR,
+						"UHR MCS reset to MCS0_9 failed, ret:%d",
+						ret);
+			}
+		} else {
+			ret = sta_set_uhr_mcs(dut, intf, EHT_MCS0_13);
+			if (ret) {
+				sigma_dut_print(dut, DUT_MSG_ERROR,
+						"UHR MCS reset to MCS0_13 failed, ret:%d",
+						ret);
+			}
+		}
+#endif /* NL80211_SUPPORT */
 	}
 }
 
