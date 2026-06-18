@@ -10447,6 +10447,14 @@ static int sta_set_eht_mcs(struct sigma_dut *dut, const char *intf, uint8_t mcs)
 		dut, intf, QCA_WLAN_VENDOR_ATTR_WIFI_TEST_CONFIG_EHT_MCS, mcs);
 }
 
+
+static int sta_set_uhr_mcs(struct sigma_dut *dut, const char *intf,
+			   enum eht_mcs_config mcs)
+{
+	return wcn_wifi_test_config_set_u8(
+		dut, intf, QCA_WLAN_VENDOR_ATTR_WIFI_TEST_CONFIG_UHR_MCS, mcs);
+}
+
 #endif /* NL80211_SUPPORT */
 
 
@@ -13656,6 +13664,44 @@ cmd_sta_set_wireless_vht(struct sigma_dut *dut, struct sigma_conn *conn,
 			return STATUS_SENT_ERROR;
 		}
 		mcs = atoi(result);
+
+		if (program && strcasecmp(program, "UHR") == 0) {
+#ifdef NL80211_SUPPORT
+			enum eht_mcs_config mcs_config;
+			int ret;
+
+			sigma_dut_print(dut, DUT_MSG_DEBUG,
+					"nss_mcs_cap: UHR: mcs: %d, nss %d",
+					mcs, nss);
+
+			if (mcs >= 0 && mcs <= 7) {
+				mcs_config = EHT_MCS0_7;
+			} else if (mcs > 7 && mcs <= 9) {
+				mcs_config = EHT_MCS0_9;
+			} else if (mcs > 9 && mcs <= 11) {
+				mcs_config = EHT_MCS0_11;
+			} else if (mcs > 11 && mcs <= 13) {
+				mcs_config = EHT_MCS0_13;
+			} else {
+				send_resp(dut, conn, SIGMA_ERROR,
+					  "errorCode,Invalid MCS");
+				return STATUS_SENT_ERROR;
+			}
+
+			ret = sta_set_uhr_mcs(dut, intf, mcs_config);
+			if (ret) {
+				sigma_dut_print(dut, DUT_MSG_ERROR,
+						"nss_mcs_cap: UHR: Setting of MCS failed, mcs_config: %d, ret: %d",
+						mcs_config, ret);
+				send_resp(dut, conn, SIGMA_ERROR,
+					  "errorCode,Failed to set MCS");
+				return STATUS_SENT_ERROR;
+			}
+#else /* NL80211_SUPPORT */
+			sigma_dut_print(dut, DUT_MSG_ERROR,
+					"nss_mcs_cap: UHR: MCS cannot be changed without NL80211_SUPPORT defined");
+#endif /* NL80211_SUPPORT */
+		}
 
 		if (program && (strcasecmp(program, "EHT") == 0 ||
 				strcasecmp(program, "UHR") == 0)) {
