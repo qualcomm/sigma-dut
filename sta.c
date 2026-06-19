@@ -4928,6 +4928,12 @@ enum qca_sta_helper_config_params {
 	 * QCA_WLAN_VENDOR_ATTR_CONFIG_SETUP_LINK_RECONFIG_SUPPORT
 	 */
 	STA_SET_LINK_RECONFIG_SUPPORT,
+
+	/* For the attribute QCA_WLAN_VENDOR_ATTR_CONFIG_2X_LDPC_TX */
+	STA_SET_2X_LDPC_TX,
+
+	/* For the attribute QCA_WLAN_VENDOR_ATTR_CONFIG_2X_LDPC_RX */
+	STA_SET_2X_LDPC_RX,
 };
 
 
@@ -5080,6 +5086,18 @@ static int sta_config_params(struct sigma_dut *dut, const char *intf,
 	case STA_SET_LINK_RECONFIG_SUPPORT:
 		if (nla_put_u8(msg,
 			       QCA_WLAN_VENDOR_ATTR_CONFIG_SETUP_LINK_RECONFIG_SUPPORT,
+			       value))
+			goto fail;
+		break;
+	case STA_SET_2X_LDPC_TX:
+		if (nla_put_u8(msg,
+			       QCA_WLAN_VENDOR_ATTR_CONFIG_2X_LDPC_TX,
+			       value))
+			goto fail;
+		break;
+	case STA_SET_2X_LDPC_RX:
+		if (nla_put_u8(msg,
+			       QCA_WLAN_VENDOR_ATTR_CONFIG_2X_LDPC_RX,
 			       value))
 			goto fail;
 		break;
@@ -7167,6 +7185,28 @@ static void wcn_sta_set_ldpc(struct sigma_dut *dut, const char *intf, int ldpc)
 	ret = run_iwpriv(dut, intf, "ldpc %d", ldpc);
 	if (ret)
 		sigma_dut_print(dut, DUT_MSG_ERROR, "iwpriv ldpc failed");
+}
+
+
+static void wcn_sta_set_2x_ldpc_tx(struct sigma_dut *dut, const char *intf,
+				   int enable)
+{
+#ifdef NL80211_SUPPORT
+	if (sta_config_params(dut, intf, STA_SET_2X_LDPC_TX, enable) != 0)
+		sigma_dut_print(dut, DUT_MSG_ERROR,
+				"set 2x_ldpc_tx nl cmd failed");
+#endif /* NL80211_SUPPORT */
+}
+
+
+static void wcn_sta_set_2x_ldpc_rx(struct sigma_dut *dut, const char *intf,
+				   int enable)
+{
+#ifdef NL80211_SUPPORT
+	if (sta_config_params(dut, intf, STA_SET_2X_LDPC_RX, enable) != 0)
+		sigma_dut_print(dut, DUT_MSG_ERROR,
+				"set 2x_ldpc_rx nl cmd failed");
+#endif /* NL80211_SUPPORT */
 }
 
 
@@ -13512,6 +13552,14 @@ cmd_sta_set_wireless_vht(struct sigma_dut *dut, struct sigma_conn *conn,
 		ldpc = strcmp(val, "1") == 0 || strcasecmp(val, "Enable") == 0;
 		wcn_sta_set_ldpc(dut, intf, ldpc);
 	}
+
+	val = get_param(cmd, "2xLDPC_Tx");
+	if (val)
+		wcn_sta_set_2x_ldpc_tx(dut, intf, get_enable_disable(val));
+
+	val = get_param(cmd, "2xLDPC_Rx");
+	if (val)
+		wcn_sta_set_2x_ldpc_rx(dut, intf, get_enable_disable(val));
 
 	val = get_param(cmd, "BCC");
 	if (val) {
