@@ -70,6 +70,98 @@ void get_ver(const char *cmd, char *buf, size_t buflen)
 		memmove(buf, pos + 1, strlen(pos));
 }
 
+
+static char * skip_space(char *pos)
+{
+	while (*pos == ' ' || *pos == '\t')
+		pos++;
+	return pos;
+}
+
+
+static void rtrim_space(char *str)
+{
+	size_t len = strlen(str);
+
+	while (len > 0 &&
+	       (str[len - 1] == ' ' || str[len - 1] == '\t')) {
+		str[len - 1] = '\0';
+		len--;
+	}
+}
+
+
+/*
+ * Try to fetch driver, firmware, and hardware version information from
+ * /sys/class/net/<ifname>/connect_info. Example contents:
+ *
+ * Time at which this file generated = [09:25:05.233056]
+ *
+ * VERSION DETAILS
+ * Host Driver Version: 5.2.1.173C
+ * Firmware Version: 2.0.0.0.140.1
+ * Hardware Version: FIG_V2
+ *
+ * buf is set to an empty string if the driver/firmware version details
+ * could not be read so that the caller can fall back to another method
+ * (e.g., "iwpriv <ifname> version").
+ */
+static void get_ver_from_connect_info(struct sigma_dut *dut, char *buf,
+				      size_t buflen)
+{
+	char fname[128];
+	FILE *f;
+	char line[256];
+	char driver_ver[64] = "";
+	char fw_ver[64] = "";
+	char hw_ver[64] = "";
+	char *pos;
+	const char *drv_prefix = "Host Driver Version:";
+	const char *fw_prefix = "Firmware Version:";
+	const char *hw_prefix = "Hardware Version:";
+
+	buf[0] = '\0';
+
+	snprintf(fname, sizeof(fname), "/sys/class/net/%s/connect_info",
+		 get_main_ifname(dut));
+	f = fopen(fname, "r");
+	if (!f)
+		return;
+
+	while (fgets(line, sizeof(line), f)) {
+		first_line(line);
+
+		if (strncmp(line, drv_prefix, strlen(drv_prefix)) == 0) {
+			pos = skip_space(line + strlen(drv_prefix));
+			strlcpy(driver_ver, pos, sizeof(driver_ver));
+			rtrim_space(driver_ver);
+		} else if (strncmp(line, fw_prefix,
+				   strlen(fw_prefix)) == 0) {
+			pos = skip_space(line + strlen(fw_prefix));
+			strlcpy(fw_ver, pos, sizeof(fw_ver));
+			rtrim_space(fw_ver);
+		} else if (strncmp(line, hw_prefix,
+				   strlen(hw_prefix)) == 0) {
+			pos = skip_space(line + strlen(hw_prefix));
+			strlcpy(hw_ver, pos, sizeof(hw_ver));
+			rtrim_space(hw_ver);
+		}
+	}
+	fclose(f);
+
+	/*
+	 * Require at least the driver and firmware versions before using
+	 * this method; otherwise let the caller fall back to the iwpriv
+	 * based version query.
+	 */
+	if (driver_ver[0] == '\0' || fw_ver[0] == '\0')
+		return;
+
+	snprintf(buf, buflen, "Host SW:%s, FW:%s%s%s",
+		 driver_ver, fw_ver,
+		 hw_ver[0] ? ", HW:" : "", hw_ver);
+}
+
 #endif /* __linux__ */
 
 
@@ -158,8 +250,11 @@ static enum sigma_cmd_result cmd_device_get_info(struct sigma_dut *dut,
 		host_fw_ver[0] = '\0';
 		if (get_driver_type(dut) == DRIVER_WCN ||
 		    get_driver_type(dut) == DRIVER_LINUX_WCN) {
-			get_ver("iwpriv wlan0 version", host_fw_ver,
-				sizeof(host_fw_ver));
+			get_ver_from_connect_info(dut, host_fw_ver,
+						  sizeof(host_fw_ver));
+			if (host_fw_ver[0] == '\0')
+				get_ver("iwpriv wlan0 version", host_fw_ver,
+					sizeof(host_fw_ver));
 		} else if (get_driver_type(dut) == DRIVER_WIL6210) {
 			struct ethtool_drvinfo drvinfo;
 			struct ifreq ifr; /* ifreq suitable for ethtool ioctl */
