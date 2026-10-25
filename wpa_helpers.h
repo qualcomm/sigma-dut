@@ -39,6 +39,9 @@ int get_mlo_link_mac_ap_link(struct sigma_dut *dut, const char *ifname,
 int get_mlo_link_id_link_mac(struct sigma_dut *dut, const char *ifname,
 			     const char *link_addr,
 			     char *obuf, size_t obuf_size);
+int get_mlo_link_id_ap_link_mac(struct sigma_dut *dut, const char *ifname,
+				const char *ap_link_addr,
+				char *obuf, size_t obuf_size);
 int ap_get_mlo_link_id(struct sigma_dut *dut, const char *ifname);
 int get_connected_mlo_link_ids(struct sigma_dut *dut, const char *ifname);
 struct wpa_ctrl * open_wpa_mon(const char *ifname);

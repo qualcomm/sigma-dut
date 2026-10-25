@@ -664,6 +664,45 @@ int get_mlo_link_id_link_mac(struct sigma_dut *dut, const char *ifname,
 }
 
 
+int get_mlo_link_id_ap_link_mac(struct sigma_dut *dut, const char *ifname,
+				const char *ap_link_addr,
+				char *obuf, size_t obuf_size)
+{
+	char buf[4096];
+	char *param;
+	size_t flen, flen2;
+	char *saveptr = NULL;
+
+	if (get_wpa_mlo_status(ifname, buf, sizeof(buf))) {
+		sigma_dut_print(dut, DUT_MSG_ERROR,
+				"Failed to get MLO Status");
+		return -1;
+	}
+
+	flen = strlen("ap_link_addr");
+	flen2 = strlen("link_id");
+	param = strtok_r(buf, "\n", &saveptr);
+	while (param) {
+		if (strncasecmp(param, "link_id", flen2) == 0)
+			strlcpy(obuf, &param[flen2 + 1], obuf_size);
+
+		if (strncasecmp(param, "ap_link_addr", flen) == 0) {
+			if (strncasecmp(&param[flen + 1], ap_link_addr, 18) ==
+			    0) {
+				sigma_dut_print(dut, DUT_MSG_INFO,
+						"MLO link id for AP link MAC is %s",
+						obuf);
+				return 0;
+			}
+		}
+		param = strtok_r(NULL, "\n", &saveptr);
+	}
+	sigma_dut_print(dut, DUT_MSG_ERROR, "link id not found");
+
+	return -1;
+}
+
+
 int get_connected_mlo_link_ids(struct sigma_dut *dut, const char *ifname)
 {
 	char buf[4096];

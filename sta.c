@@ -18588,6 +18588,147 @@ cmd_sta_send_frame_reconf(struct sigma_dut *dut, struct sigma_conn *conn,
 }
 
 
+struct sta_uhr_omp_request_params {
+	bool link_id_present;
+	u8 link_id;
+	bool emlsr_mode_present;
+	u8 emlsr_mode;
+	bool padding_delay_present;
+	u8 padding_delay;
+};
+
+
+static int sta_send_uhr_omp_request(struct sigma_dut *dut, const char *intf,
+				    const struct sta_uhr_omp_request_params
+				    *params)
+{
+#ifdef NL80211_SUPPORT
+	struct nl_msg *msg;
+	struct nlattr *attr;
+	int ret;
+	int ifindex;
+
+	ifindex = if_nametoindex(intf);
+	if (ifindex == 0) {
+		sigma_dut_print(dut, DUT_MSG_ERROR,
+				"%s: Index for interface %s failed",
+				__func__, intf);
+		return -1;
+	}
+
+	if (!(msg = nl80211_drv_msg(dut, dut->nl_ctx, ifindex, 0,
+				    NL80211_CMD_VENDOR)) ||
+	    nla_put_u32(msg, NL80211_ATTR_IFINDEX, ifindex) ||
+	    nla_put_u32(msg, NL80211_ATTR_VENDOR_ID, OUI_QCA) ||
+	    nla_put_u32(msg, NL80211_ATTR_VENDOR_SUBCMD,
+			QCA_NL80211_VENDOR_SUBCMD_UHR_OMP_REQUEST))
+		goto fail;
+
+	if (!(attr = nla_nest_start(msg, NL80211_ATTR_VENDOR_DATA)))
+		goto fail;
+
+	if (params->link_id_present &&
+	    nla_put_u8(msg, QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_LINK_ID,
+		       params->link_id))
+		goto fail;
+
+	if (params->emlsr_mode_present &&
+	    nla_put_u8(msg, QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_EMLSR_MODE,
+		       params->emlsr_mode))
+		goto fail;
+
+	if (params->padding_delay_present &&
+	    nla_put_u8(msg,
+		       QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_EMLSR_PADDING_DELAY,
+		       params->padding_delay))
+		goto fail;
+
+	nla_nest_end(msg, attr);
+
+	ret = send_and_recv_msgs(dut, dut->nl_ctx, msg, NULL, NULL);
+	if (ret) {
+		sigma_dut_print(dut, DUT_MSG_ERROR,
+				"%s: err in send_and_recv_msgs, ret=%d",
+				__func__, ret);
+	}
+
+	return ret;
+fail:
+	nlmsg_free(msg);
+	return -1;
+#else /* NL80211_SUPPORT */
+	sigma_dut_print(dut, DUT_MSG_ERROR, "NL80211_SUPPORT is not defined");
+	return -1;
+#endif /* NL80211_SUPPORT */
+}
+
+
+static enum sigma_cmd_result
+cmd_sta_send_frame_omp_req(struct sigma_dut *dut, struct sigma_conn *conn,
+			   const char *intf, struct sigma_cmd *cmd)
+{
+	const char *val;
+	struct sta_uhr_omp_request_params params;
+
+	memset(&params, 0, sizeof(params));
+
+	/* Dest_MAC is optional for the UHR OMP request and carries the AP
+	 * link MAC address. If it is not specified, the UHR OMP request
+	 * can be sent on any active link.
+	 */
+	val = get_param(cmd, "Dest_MAC");
+	if (val) {
+		char link[3];
+
+		if (get_mlo_link_id_ap_link_mac(dut, intf, val, link,
+						sizeof(link)) < 0) {
+			send_resp(dut, conn, SIGMA_ERROR,
+				  "ErrorCode,Failed to get MLO link ID for Dest_MAC");
+			return STATUS_SENT_ERROR;
+		}
+		params.link_id = (u8) atoi(link);
+		params.link_id_present = true;
+	}
+
+	val = get_param(cmd, "OMP_EMLSR_Mode");
+	if (val) {
+		if (strcasecmp(val, "Enable") == 0) {
+			params.emlsr_mode = 1;
+		} else if (strcasecmp(val, "Disable") == 0) {
+			params.emlsr_mode = 0;
+		} else {
+			send_resp(dut, conn, SIGMA_ERROR,
+				  "ErrorCode,Invalid OMP_EMLSR_Mode value");
+			return STATUS_SENT_ERROR;
+		}
+		params.emlsr_mode_present = true;
+	}
+
+	val = get_param(cmd, "OMP_EMLSR_PaddingDelay");
+	if (val) {
+		params.padding_delay = (u8) atoi(val);
+		params.padding_delay_present = true;
+	}
+
+	if (!params.emlsr_mode_present) {
+		sigma_dut_print(dut, DUT_MSG_ERROR,
+				"%s: No UHR OMP request parameters specified",
+				__func__);
+		return INVALID_SEND_STATUS;
+	}
+
+	if (sta_send_uhr_omp_request(dut, intf, &params)) {
+		send_resp(dut, conn, SIGMA_ERROR,
+			  "ErrorCode,Failed to send UHR OMP request");
+		return STATUS_SENT_ERROR;
+	}
+
+	sigma_dut_print(dut, DUT_MSG_DEBUG, "UHR OMP request sent");
+
+	return SUCCESS_SEND_STATUS;
+}
+
+
 static enum sigma_cmd_result
 cmd_sta_send_frame_eht(struct sigma_dut *dut, struct sigma_conn *conn,
 		       const char *intf, struct sigma_cmd *cmd)
@@ -18598,6 +18739,9 @@ cmd_sta_send_frame_eht(struct sigma_dut *dut, struct sigma_conn *conn,
 	if (val) {
 		if (strcasecmp(val, "LinkReconfigReq") == 0)
 			return cmd_sta_send_frame_reconf(dut, conn, intf, cmd);
+
+		if (strcasecmp(val, "OMPReq") == 0)
+			return cmd_sta_send_frame_omp_req(dut, conn, intf, cmd);
 
 		if (strcasecmp(val, "ARPProbe") == 0)
 			return cmd_sta_send_frame_arpprobe(dut, conn, cmd,
