@@ -2129,7 +2129,8 @@ static int set_wpa_common(struct sigma_dut *dut, struct sigma_conn *conn,
 	val = get_param(cmd, "Type");
 	owe = val && strcasecmp(val, "OWE") == 0;
 	eppke = val && strcasecmp(val, "EPPKE") == 0;
-	sae = val && strcasecmp(val, "SAE") == 0;
+	sae = val && (strcasecmp(val, "SAE") == 0 ||
+		      strcasecmp(val, "EPPKE-SAE") == 0);
 
 	val = get_param(cmd, "keyMgmtType");
 	if (!val && owe)
@@ -2738,6 +2739,22 @@ static enum sigma_cmd_result cmd_sta_set_psk(struct sigma_dut *dut,
 			if (set_network(ifname, id, "ieee80211w", "2") < 0)
 				return -2;
 		}
+	} else if (type && strcasecmp(type, "EPPKE-SAE") == 0) {
+		if (!akm) {
+			if (set_network(ifname, id, "key_mgmt",
+					"EPPKE SAE-EXT-KEY SAE") < 0)
+				return -2;
+		}
+		if (wpa_command(ifname, "SET sae_groups ") != 0) {
+			sigma_dut_print(dut, DUT_MSG_ERROR,
+					"Failed to clear sae_groups to default");
+			return -2;
+		}
+		if (!pmf) {
+			dut->sta_pmf = STA_PMF_REQUIRED;
+			if (set_network(ifname, id, "ieee80211w", "2") < 0)
+				return -2;
+		}
 	} else if (type && (strcasecmp(type, "PSK-SAE") == 0 ||
 			    strcasecmp(type, "EPPKE-PSK-SAE") == 0)) {
 		if (val && strcasecmp(val, "wpa2-ft") == 0) {
@@ -2792,7 +2809,8 @@ static enum sigma_cmd_result cmd_sta_set_psk(struct sigma_dut *dut,
 	val = get_param(cmd, "passPhrase");
 	if (val == NULL)
 		return -1;
-	if (type && strcasecmp(type, "SAE") == 0) {
+	if (type && (strcasecmp(type, "SAE") == 0 ||
+		     strcasecmp(type, "EPPKE-SAE") == 0)) {
 		if (set_network_quoted(ifname, id, "sae_password", val) < 0)
 			return -2;
 	} else {
@@ -2820,7 +2838,8 @@ static enum sigma_cmd_result cmd_sta_set_psk(struct sigma_dut *dut,
 		}
 	}
 
-	if ((type && strcasecmp(type, "EPPKE-PSK-SAE") == 0) ||
+	if ((type && (strcasecmp(type, "EPPKE-PSK-SAE") == 0 ||
+		      strcasecmp(type, "EPPKE-SAE") == 0)) ||
 	    (dut->akm_values & (1 << AKM_EPPKE))) {
 		if (val) {
 			snprintf(buf, sizeof(buf), "SET pasn_groups %s", val);
@@ -4191,7 +4210,8 @@ static enum sigma_cmd_result cmd_sta_set_security(struct sigma_dut *dut,
 	if (strcasecmp(type, "PSK") == 0 ||
 	    strcasecmp(type, "PSK-SAE") == 0 ||
 	    strcasecmp(type, "SAE") == 0 ||
-	    strcasecmp(type, "EPPKE-PSK-SAE") == 0)
+	    strcasecmp(type, "EPPKE-PSK-SAE") == 0 ||
+	    strcasecmp(type, "EPPKE-SAE") == 0)
 		return cmd_sta_set_psk(dut, conn, cmd);
 	if (strcasecmp(type, "EAPTLS") == 0 ||
 	    strcasecmp(type, "EAPTLS_1_3") == 0)
