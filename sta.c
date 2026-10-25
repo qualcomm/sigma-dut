@@ -2119,7 +2119,7 @@ static int set_wpa_common(struct sigma_dut *dut, struct sigma_conn *conn,
 	char *pos;
 	int id, rem, ret;
 	int cipher_set = 0;
-	int owe, eppke, sae;
+	int owe, eppke, sae, eppke_sae_psk;
 	int suite_b = 0;
 
 	id = add_network_common(dut, conn, ifname, cmd);
@@ -2131,6 +2131,8 @@ static int set_wpa_common(struct sigma_dut *dut, struct sigma_conn *conn,
 	eppke = val && strcasecmp(val, "EPPKE") == 0;
 	sae = val && (strcasecmp(val, "SAE") == 0 ||
 		      strcasecmp(val, "EPPKE-SAE") == 0);
+	eppke_sae_psk = val && (strcasecmp(val, "EPPKE-SAE") == 0 ||
+				strcasecmp(val, "EPPKE-PSK-SAE") == 0);
 
 	val = get_param(cmd, "keyMgmtType");
 	if (!val && owe)
@@ -2479,6 +2481,9 @@ static int set_wpa_common(struct sigma_dut *dut, struct sigma_conn *conn,
 	val = get_param(cmd, "PMKSACachingPrivacy");
 	if (val && set_network(ifname, id, "pmksa_privacy",
 			       get_enable_disable(val) ? "1" : "0") < 0)
+		return ERROR_SEND_STATUS;
+	if (!val && dut->device_mode == MODE_11BN && eppke_sae_psk &&
+	    set_network(ifname, id, "pmksa_privacy", "1") < 0)
 		return ERROR_SEND_STATUS;
 
 	return id;
