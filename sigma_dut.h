@@ -1281,6 +1281,7 @@ struct sigma_dut {
 #endif /* NL80211_SUPPORT */
 
 	int sta_nss;
+	int sta_uhr_mcs;
 
 	int sta_async_twt_supp; /* Asynchronous TWT response event support */
 

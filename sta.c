@@ -11816,6 +11816,7 @@ static void sta_reset_default_wcn(struct sigma_dut *dut, const char *intf,
 
 #ifdef NL80211_SUPPORT
 		if (type && strcasecmp(type, "Testbed") == 0) {
+			dut->sta_uhr_mcs = 9;
 			ret = sta_set_uhr_mcs(dut, intf, EHT_MCS0_9);
 			if (ret) {
 				sigma_dut_print(dut, DUT_MSG_ERROR,
@@ -11823,6 +11824,7 @@ static void sta_reset_default_wcn(struct sigma_dut *dut, const char *intf,
 						ret);
 			}
 		} else {
+			dut->sta_uhr_mcs = 13;
 			ret = sta_set_uhr_mcs(dut, intf, EHT_MCS0_13);
 			if (ret) {
 				sigma_dut_print(dut, DUT_MSG_ERROR,
@@ -13785,6 +13787,7 @@ cmd_sta_set_wireless_vht(struct sigma_dut *dut, struct sigma_conn *conn,
 					  "errorCode,Failed to set MCS");
 				return STATUS_SENT_ERROR;
 			}
+			dut->sta_uhr_mcs = mcs;
 #else /* NL80211_SUPPORT */
 			sigma_dut_print(dut, DUT_MSG_ERROR,
 					"nss_mcs_cap: UHR: MCS cannot be changed without NL80211_SUPPORT defined");
@@ -19383,6 +19386,234 @@ static int cmd_sta_set_rfeature_vht(const char *intf, struct sigma_dut *dut,
 }
 
 
+#ifdef NL80211_SUPPORT
+
+/*
+ * The UHR ratemask bitmap uses 20 bits per NSS to encode 24 MCS values
+ * (MCS 0-15, 17, 19, 20, 23). The bit layout within each 20-bit NSS group is:
+ *   b0-1   => MCS 14-15
+ *   b2-3   => MCS 0-1
+ *   b4     => MCS 17
+ *   b5-6   => MCS 2-3
+ *   b7     => MCS 19
+ *   b8     => MCS 4
+ *   b9     => MCS 20
+ *   b10-12 => MCS 5-7
+ *   b13    => MCS 23
+ *   b14-19 => MCS 8-13
+ * NSS1 occupies bits b0-19, NSS2 b20-39, NSS3 b40-59, NSS4 b60-79.
+ * Total bitmap size: 80 bits (10 bytes) for up to 4 NSS.
+ * Map MCS value to its bit offset within a 20-bit NSS group.
+ * Index is MCS value; value is bit offset (-1 = unsupported MCS).
+ */
+static const int uhr_mcs_to_bit[24] = {
+	2,  /* MCS 0  -> b2  */
+	3,  /* MCS 1  -> b3  */
+	5,  /* MCS 2  -> b5  */
+	6,  /* MCS 3  -> b6  */
+	8,  /* MCS 4  -> b8  */
+	10, /* MCS 5  -> b10 */
+	11, /* MCS 6  -> b11 */
+	12, /* MCS 7  -> b12 */
+	14, /* MCS 8  -> b14 */
+	15, /* MCS 9  -> b15 */
+	16, /* MCS 10 -> b16 */
+	17, /* MCS 11 -> b17 */
+	18, /* MCS 12 -> b18 */
+	19, /* MCS 13 -> b19 */
+	0,  /* MCS 14 -> b0  */
+	1,  /* MCS 15 -> b1  */
+	-1, /* MCS 16 -> not supported */
+	4,  /* MCS 17 -> b4  */
+	-1, /* MCS 18 -> not supported */
+	7,  /* MCS 19 -> b7  */
+	9,  /* MCS 20 -> b9  */
+	-1, /* MCS 21 -> not supported */
+	-1, /* MCS 22 -> not supported */
+	13, /* MCS 23 -> b13 */
+};
+
+/*
+ * wcn_send_uhr_ratemask_bitmap - Send an already-built 80-bit UHR rate mask
+ * bitmap via QCA_NL80211_VENDOR_SUBCMD_RATEMASK_CONFIG.
+ */
+static int wcn_send_uhr_ratemask_bitmap(struct sigma_dut *dut, const char *intf,
+					const uint8_t *bitmap,
+					size_t bitmap_len,
+					int link_id)
+{
+	struct nl_msg *msg;
+	struct nlattr *vendor_data, *list, *entry;
+	int ifindex, ret;
+
+	ifindex = if_nametoindex(intf);
+	if (ifindex == 0) {
+		sigma_dut_print(dut, DUT_MSG_ERROR,
+				"%s: unknown interface %s", __func__, intf);
+		return -1;
+	}
+
+	if (!(msg = nl80211_drv_msg(dut, dut->nl_ctx, ifindex, 0,
+				    NL80211_CMD_VENDOR)) ||
+	    nla_put_u32(msg, NL80211_ATTR_IFINDEX, ifindex) ||
+	    nla_put_u32(msg, NL80211_ATTR_VENDOR_ID, OUI_QCA) ||
+	    nla_put_u32(msg, NL80211_ATTR_VENDOR_SUBCMD,
+			QCA_NL80211_VENDOR_SUBCMD_RATEMASK_CONFIG) ||
+	    !(vendor_data = nla_nest_start(msg, NL80211_ATTR_VENDOR_DATA)) ||
+	    !(list = nla_nest_start(msg,
+				    QCA_WLAN_VENDOR_ATTR_RATEMASK_PARAMS_LIST)))
+		goto fail;
+
+	if (!(entry = nla_nest_start(msg, 0)) ||
+	    nla_put_u8(msg, QCA_WLAN_VENDOR_ATTR_RATEMASK_PARAMS_TYPE,
+		       QCA_WLAN_RATEMASK_PARAMS_TYPE_UHR) ||
+	    nla_put(msg, QCA_WLAN_VENDOR_ATTR_RATEMASK_PARAMS_BITMAP,
+		    bitmap_len, bitmap) ||
+	    (link_id >= 0 &&
+	     nla_put_u8(msg, QCA_WLAN_VENDOR_ATTR_RATEMASK_PARAMS_LINK_ID,
+			link_id)))
+		goto fail;
+
+	nla_nest_end(msg, entry);
+	nla_nest_end(msg, list);
+	nla_nest_end(msg, vendor_data);
+
+	ret = send_and_recv_msgs(dut, dut->nl_ctx, msg, NULL, NULL);
+	if (ret) {
+		sigma_dut_print(dut, DUT_MSG_ERROR,
+				"%s: send_and_recv_msgs failed, ret=%d (link_id=%d)",
+				__func__, ret, link_id);
+		return ret;
+	}
+
+	return 0;
+
+fail:
+	sigma_dut_print(dut, DUT_MSG_ERROR,
+			"%s: failed to build vendor msg (link_id=%d)",
+			__func__, link_id);
+	nlmsg_free(msg);
+	return -1;
+}
+
+
+/*
+ * wcn_build_uhr_ratemask_bitmap - Build an 80-bit UHR ratemask bitmap.
+ *
+ * @max_nss: when all_nss=1, highest NSS to enable (enables NSS 1..max_nss);
+ *           when all_nss=0, the single NSS to enable
+ * @max_mcs: when all_mcs=1, highest MCS to enable (enables MCS 0..max_mcs
+ *           plus inferior MCS: 14, 15, 17, 19, 20 when max_mcs >= 7 and
+ *           23 when max_mcs >= 9); when all_mcs=0, the single MCS to enable
+ * @all_nss: 0 = enable only max_nss; 1 = enable all NSS from 1 up to max_nss
+ * @all_mcs: 0 = enable only max_mcs; 1 = enable all MCS rates up to max_mcs
+ */
+static void wcn_build_uhr_ratemask_bitmap(uint8_t *bitmap, int max_nss,
+					  int max_mcs, int all_nss, int all_mcs)
+{
+	int n, n_start, m, bit_offset, abs_bit;
+
+	memset(bitmap, 0, 10);
+	n_start = all_nss ? 1 : max_nss;
+	for (n = n_start; n <= max_nss; n++) {
+		if (!all_mcs) {
+			bit_offset = uhr_mcs_to_bit[max_mcs];
+			abs_bit = (n - 1) * 20 + bit_offset;
+			bitmap[abs_bit / 8] |= (1 << (abs_bit % 8));
+			continue;
+		}
+		for (m = 0; m < (int) ARRAY_SIZE(uhr_mcs_to_bit); m++) {
+			if (uhr_mcs_to_bit[m] < 0)
+				continue;
+			/* Skip regular MCS above the configured max */
+			if (m <= 13 && m > max_mcs)
+				continue;
+			/* MCS 14, 15, 17, 19, 20: inferior to MCS 7 */
+			if ((m == 14 || m == 15 || m == 17 ||
+			     m == 19 || m == 20) && max_mcs < 7)
+				continue;
+			/* MCS 23: inferior to MCS 9 */
+			if (m == 23 && max_mcs < 9)
+				continue;
+			bit_offset = uhr_mcs_to_bit[m];
+			abs_bit = (n - 1) * 20 + bit_offset;
+			bitmap[abs_bit / 8] |= (1 << (abs_bit % 8));
+		}
+	}
+}
+
+#endif /* NL80211_SUPPORT */
+
+
+/*
+ * wcn_set_uhr_ratemask_all_links - Build and send a UHR ratemask for all
+ * connected MLO links (or the setup link when not in an MLO connection).
+ *
+ * @max_nss: when all_nss=0, the single NSS to enable; when all_nss=1, the
+ *           highest NSS to enable (NSS 1..max_nss)
+ * @max_mcs: when all_mcs=0, the single MCS to enable; when all_mcs=1, the
+ *           highest MCS to enable (MCS 0..max_mcs plus inferior MCS)
+ * @all_nss: 0 = enable only max_nss; 1 = enable all NSS from 1 up to max_nss
+ * @all_mcs: 0 = enable only max_mcs; 1 = enable all MCS rates up to max_mcs
+ */
+static int wcn_set_uhr_ratemask_all_links(struct sigma_dut *dut,
+					  const char *intf, int max_nss,
+					  int max_mcs, int all_nss, int all_mcs)
+{
+#ifdef NL80211_SUPPORT
+	uint8_t bitmap[10];
+	int links_bitmask, ret, i;
+
+	if (max_nss < 1 || max_nss > 4) {
+		sigma_dut_print(dut, DUT_MSG_ERROR,
+				"%s: unsupported max_nss %d for UHR ratemask",
+				__func__, max_nss);
+		return -1;
+	}
+
+	if (max_mcs < 0 || max_mcs >= (int) ARRAY_SIZE(uhr_mcs_to_bit) ||
+	    (!all_mcs && uhr_mcs_to_bit[max_mcs] < 0)) {
+		sigma_dut_print(dut, DUT_MSG_ERROR,
+				"%s: unsupported max_mcs %d for UHR ratemask",
+				__func__, max_mcs);
+		return -1;
+	}
+
+	wcn_build_uhr_ratemask_bitmap(bitmap, max_nss, max_mcs,
+				      all_nss, all_mcs);
+
+	sigma_dut_print(dut, DUT_MSG_DEBUG,
+			"%s: UHR ratemask (max_nss=%d max_mcs=%d all_nss=%d all_mcs=%d)",
+			__func__, max_nss, max_mcs, all_nss, all_mcs);
+
+	links_bitmask = get_connected_mlo_link_ids(dut, intf);
+	if (links_bitmask == 0)
+		return wcn_send_uhr_ratemask_bitmap(dut, intf, bitmap,
+						    sizeof(bitmap), -1);
+
+	for (i = 0; i < MAX_NUM_MLO_LINKS; i++) {
+		if (!(links_bitmask & BIT(i)))
+			continue;
+
+		ret = wcn_send_uhr_ratemask_bitmap(dut, intf, bitmap,
+						   sizeof(bitmap), i);
+		if (ret) {
+			sigma_dut_print(dut, DUT_MSG_ERROR,
+					"%s: failed for link ID %d",
+					__func__, i);
+			return ret;
+		}
+	}
+
+	return 0;
+#else /* NL80211_SUPPORT */
+	sigma_dut_print(dut, DUT_MSG_ERROR,
+			"nss_mcs_opt: UHR ratemask cannot be changed without NL80211_SUPPORT defined");
+	return -1;
+#endif /* NL80211_SUPPORT */
+}
+
+
 static enum sigma_cmd_result
 wcn_sta_set_rfeature_he(const char *intf, struct sigma_dut *dut,
 			struct sigma_conn *conn, struct sigma_cmd *cmd)
@@ -19396,7 +19627,9 @@ wcn_sta_set_rfeature_he(const char *intf, struct sigma_dut *dut,
 	if (val) {
 		/* String (nss_operating_mode; mcs_operating_mode) */
 		int nss, mcs, ratecode;
+		int nss_def = 0, mcs_def = 0;
 		char *saveptr;
+		const char *prog;
 
 		token = strdup(val);
 		if (!token)
@@ -19409,7 +19642,9 @@ wcn_sta_set_rfeature_he(const char *intf, struct sigma_dut *dut,
 			goto failed;
 		}
 		nss = 1;
-		if (strcasecmp(result, "def") != 0)
+		if (strcasecmp(result, "def") == 0)
+			nss_def = 1;
+		else
 			nss = atoi(result);
 
 		result = strtok_r(NULL, ";", &saveptr);
@@ -19419,8 +19654,36 @@ wcn_sta_set_rfeature_he(const char *intf, struct sigma_dut *dut,
 			goto failed;
 		}
 		mcs = 7;
-		if (strcasecmp(result, "def") != 0)
+		if (strcasecmp(result, "def") == 0)
+			mcs_def = 1;
+		else
 			mcs = atoi(result);
+
+		prog = get_param(cmd, "Prog");
+		if (!prog)
+			prog = get_param(cmd, "Program");
+		if ((prog && strcasecmp(prog, "UHR") == 0) ||
+		    dut->device_mode == MODE_11BN) {
+			int max_nss = nss_def ?
+				(dut->sta_nss > 0 ?
+				 dut->sta_nss : 1) : nss;
+			int max_mcs = mcs_def ?
+				(dut->sta_uhr_mcs > 0 ?
+				 dut->sta_uhr_mcs : 7) : mcs;
+
+			if (wcn_set_uhr_ratemask_all_links(dut, intf, max_nss,
+							   max_mcs, nss_def,
+							   mcs_def)) {
+				sigma_dut_print(dut, DUT_MSG_ERROR,
+						"nss_mcs_opt: UHR ratemask set failed (max_nss=%d max_mcs=%d all_nss=%d all_mcs=%d)",
+						max_nss, max_mcs, nss_def,
+						mcs_def);
+				goto failed;
+			}
+			free(token);
+			token = NULL;
+			goto nss_mcs_opt_done;
+		}
 
 		ratecode = 0x20; /* for nss:1 MCS 0 */
 		if (nss == 2) {
@@ -19492,6 +19755,7 @@ wcn_sta_set_rfeature_he(const char *intf, struct sigma_dut *dut,
 		}
 		free(token);
 	}
+nss_mcs_opt_done:
 
 	val = get_param(cmd, "ActiveTxMultiLinks");
 	if (val) {
