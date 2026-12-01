@@ -11868,7 +11868,8 @@ static void sta_reset_default_mac80211(struct sigma_dut *dut, const char *intf)
 
 	if ((dut->program == PROGRAM_HE || dut->program == PROGRAM_EHT ||
 	    dut->device_mode == MODE_11BE || dut->program == PROGRAM_QM) &&
-	    strncmp(dut->device_driver, "ath12k", 6) == 0) {
+	    (strncmp(dut->device_driver, "ath12k", 6) == 0 ||
+	     strncmp(dut->device_driver, "ath11k", 6) == 0)) {
 		ret = mac80211_sta_set_addba_buf_size(dut, intf, 64);
 		if (ret)
 			sigma_dut_print(dut, DUT_MSG_ERROR,
